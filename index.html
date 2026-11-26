@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EMI Class Poll</title>
+<style>
+  :root { --paper:#F3F0EB; --card:#fff; --ink:#3F3C37; --soft:#6E6A63; --line:#DDD7CE; --maroon:#7A2E3A; --good:#2F6B4F; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--paper); color: var(--ink);
+    font-family: -apple-system, "Segoe UI", Arial, "PingFang TC", "Noto Sans TC", sans-serif; }
+  .wrap { max-width: 560px; margin: 0 auto; padding: 16px 14px 40px; }
+  header { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 1px solid var(--line);
+    padding-bottom: 8px; margin-bottom: 14px; gap: 10px; }
+  .course { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--soft); }
+  .anon { font-size: 12px; font-weight: 700; background: #E8E2D8; padding: 3px 8px; border-radius: 3px; white-space: nowrap; }
+  h1 { font-size: 24px; margin: 4px 0 2px; } .zh { color: var(--soft); font-size: 15px; margin: 0 0 14px; }
+  .q { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px; margin-bottom: 12px; }
+  .q p { font-size: 17px; line-height: 1.45; margin: 0 0 10px; font-weight: 600; }
+  .opts { display: grid; gap: 8px; }
+  .opt { font: inherit; font-size: 16px; text-align: left; padding: 12px 14px; border-radius: 6px; cursor: pointer;
+    background: var(--paper); color: var(--ink); border: 1px solid var(--line); }
+  .opt.on { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .send { font: inherit; width: 100%; font-size: 17px; font-weight: 700; padding: 14px; border-radius: 6px; border: 0;
+    background: var(--maroon); color: #fff; cursor: pointer; }
+  .send:disabled { background: #C9C1B6; cursor: default; }
+  .box { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 22px 16px; text-align: center; }
+  .box b { display: block; font-size: 22px; margin-bottom: 6px; }
+  .box p { color: var(--soft); margin: 4px 0; font-size: 16px; line-height: 1.5; }
+  .link { font: inherit; background: none; border: 0; color: var(--ink); text-decoration: underline; margin-top: 12px; cursor: pointer; font-size: 15px; }
+  .err { color: var(--maroon); font-size: 14px; margin-top: 10px; text-align: center; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header><span class="course">World Englishes · Unit 12 · EMI</span><span class="anon">Anonymous 匿名</span></header>
+  <main id="app"></main>
+</div>
+<script src="config.js"></script>
+<script src="polls.js"></script>
+<script>
+const $ = s => document.querySelector(s);
+const app = $('#app');
+const DEMO = new URLSearchParams(location.search).has('demo');
+let device = localStorage.getItem('emiPollDevice');
+if (!device) { device = Math.random().toString(36).slice(2, 12); localStorage.setItem('emiPollDevice', device); }
+let current = null, session = null, editing = false, sending = false;
+const sentKey = () => 'emiPollSent:' + session + ':' + current;
+
+function waiting(msg) {
+  app.innerHTML = `<div class="box"><b>${msg || 'Wait for the next question.'}</b>
+    <p>Keep this page open. The next question appears here by itself.</p><p>請保持這個頁面開著，下一題會自動出現。</p></div>`;
+}
+
+function render() {
+  const round = ROUNDS.find(r => r.id === current);
+  if (!round) return waiting('Welcome!');
+  if (localStorage.getItem(sentKey()) && !editing) {
+    app.innerHTML = `<div class="box"><b>Sent. Look at the screen.</b><p>已送出，請看投影幕。</p>
+      <button class="link" id="edit">Change my answers</button></div>`;
+    $('#edit').onclick = () => { editing = true; render(); };
+    return;
+  }
+  const prev = JSON.parse(localStorage.getItem(sentKey()) || '{}');
+  app.innerHTML = `<h1>${round.title}</h1><p class="zh">${round.zh}</p>` +
+    round.qs.map(q => `<div class="q" data-q="${q.id}"><p>${q.text}</p><div class="opts">${
+      q.opts.map(o => `<button class="opt${prev[q.id] === o ? ' on' : ''}" data-v="${o.replace(/"/g, '&quot;')}">${o}</button>`).join('')
+    }</div></div>`).join('') +
+    `<button class="send" id="send" disabled>Send</button><div class="err" id="err"></div>`;
+  app.querySelectorAll('.q').forEach(div => div.querySelectorAll('.opt').forEach(b => b.onclick = () => {
+    div.querySelectorAll('.opt').forEach(x => x.classList.remove('on')); b.classList.add('on'); check();
+  }));
+  $('#send').onclick = send;
+  check();
+}
+
+function answers() {
+  const a = {};
+  app.querySelectorAll('.q').forEach(div => { const on = div.querySelector('.opt.on'); if (on) a[div.dataset.q] = on.dataset.v; });
+  return a;
+}
+function check() {
+  const round = ROUNDS.find(r => r.id === current);
+  $('#send').disabled = Object.keys(answers()).length < round.qs.length;
+}
+
+async function send() {
+  if (sending) return;
+  const a = answers(); sending = true; $('#send').disabled = true; $('#send').textContent = 'Sending…';
+  const body = JSON.stringify({ device, round: current, answers: a });
+  try {
+    if (!DEMO) {
+      try {
+        const r = await fetch(POLL_API, { method: 'POST', body });
+        const j = await r.json(); if (j.error) throw new Error(j.error);
+      } catch (e1) {
+        // some phones block reading the reply; send it anyway
+        await fetch(POLL_API, { method: 'POST', mode: 'no-cors', body });
+      }
+    }
+    localStorage.setItem(sentKey(), JSON.stringify(a)); editing = false; render();
+  } catch (e) {
+    $('#err').textContent = 'Not sent. Check your internet and try again. 沒有送出，請再試一次。';
+    $('#send').textContent = 'Send'; check();
+  } finally { sending = false; }
+}
+
+async function poll() {
+  if (DEMO) return;
+  try {
+    const st = await pollGet({ action: 'state' });
+    if (st.round !== current || st.session !== session) {
+      current = st.round; session = st.session; editing = false;
+      if (!sending) current ? render() : waiting();
+    }
+  } catch (e) { if (!current) waiting('Connecting…'); }
+}
+
+if (DEMO) {
+  session = 'demo'; current = new URLSearchParams(location.search).get('demo') || 'r1'; render();
+} else if (!POLL_API) {
+  waiting('This poll is not set up yet.');
+} else {
+  waiting('Connecting…'); poll();
+  setInterval(poll, 7000 + Math.random() * 3000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
+}
+</script>
+</body>
+</html>
