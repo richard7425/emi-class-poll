@@ -54,7 +54,7 @@ function waiting(msg) {
 
 function render() {
   const round = ROUNDS.find(r => r.id === current);
-  if (!round) return waiting('Welcome!');
+  if (!round) return waiting('Welcome! Your teacher will start soon.');
   if (localStorage.getItem(sentKey()) && !editing) {
     app.innerHTML = `<div class="box"><b>Sent. Look at the screen.</b><p>已送出，請看投影幕。</p>
       <button class="link" id="edit">Change my answers</button></div>`;
