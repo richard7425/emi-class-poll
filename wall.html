@@ -13,9 +13,11 @@
   nav { display: flex; gap: 6px; padding: 10px 24px; border-bottom: 1px solid var(--line); align-items: center; flex-wrap: wrap; }
   nav button { font: inherit; font-size: 14px; padding: 6px 10px; border: 1px solid var(--line); background: var(--card);
     color: var(--ink); border-radius: 4px; cursor: pointer; }
-  nav button.on { background: var(--ink); color: #fff; border-color: var(--ink); }
+  nav button.on { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); font-weight: 700; }
+  nav button.live { background: var(--maroon); color: #fff; border-color: var(--maroon); box-shadow: none; }
   nav .spacer { flex: 1; }
   nav .status { font-size: 13px; color: var(--soft); }
+  nav .status.warn { color: var(--maroon); font-weight: 700; font-size: 14px; }
   nav .small { font-size: 12px; color: var(--soft); background: none; border: 0; text-decoration: underline; }
   .stage { flex: 1; display: grid; grid-template-columns: 1fr 230px; gap: 28px; padding: 22px 36px 28px; min-height: 0; }
   .label { font-size: 13px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--soft); }
@@ -60,34 +62,49 @@
 const $ = s => document.querySelector(s);
 const qp = new URLSearchParams(location.search);
 const KEY = qp.get('key') || '', DEMO = qp.has('demo');
-let shown = 'r1', data = { counts: {}, people: {} }, session = '';
+let shown = 'r1', live = '', data = { counts: {}, people: {} }, session = '';
 
 function navHtml() {
-  return ROUNDS.map((r, i) => `<button data-r="${r.id}" class="${r.id === shown ? 'on' : ''}">${i + 1}. ${r.short}</button>`).join('') +
+  return ROUNDS.map((r, i) => `<button data-r="${r.id}" class="${r.id === shown ? 'on' : ''} ${r.id === live ? 'live' : ''}"
+    title="${r.id === live ? 'On phones now' : 'Click to send this to phones'}">${r.id === live ? '● ' : ''}${i + 1}. ${r.short}</button>`).join('') +
     `<span class="spacer"></span><span class="status" id="status"></span>` +
     (KEY ? `<button class="small" id="close">Close voting</button><button class="small" id="reset">New class</button>` : '');
 }
 function drawNav() {
   $('#nav').innerHTML = navHtml();
+  if (statusText) status(statusText, statusWarn);
   document.querySelectorAll('nav button[data-r]').forEach(b => b.onclick = () => openRound(b.dataset.r));
   if (KEY) {
-    $('#close').onclick = async () => { await pollGet({ action: 'open', key: KEY, round: '' }); status('Voting closed. Phones show "wait".'); };
+    $('#close').onclick = async () => {
+      await pollGet({ action: 'open', key: KEY, round: '' }); live = ''; drawNav();
+      status('Voting closed. Phones show "wait". Click a round to open it again.', true);
+    };
     $('#reset').onclick = async () => {
       if (!confirm('Start a new class? The charts start again from zero. (Old answers stay in the sheet.)')) return;
-      const st = await pollGet({ action: 'reset', key: KEY }); session = st.session; data = { counts: {}, people: {} }; openRound('r1');
+      const st = await pollGet({ action: 'reset', key: KEY }); session = st.session; live = ''; data = { counts: {}, people: {} }; openRound('r1');
     };
   }
 }
-function status(t) { const s = $('#status'); if (s) s.textContent = t; }
+let statusText = '', statusWarn = false;
+function status(t, warn) {
+  statusText = t; statusWarn = !!warn;
+  const s = $('#status'); if (s) { s.textContent = t; s.className = 'status' + (warn ? ' warn' : ''); }
+}
+function waitingStatus() {
+  status(KEY ? 'Phones are waiting. Click a round above to send its questions to phones.'
+             : 'View only: add ?key=… to the address to control the phones.', true);
+}
 
 async function openRound(id) {
   shown = id; drawNav(); draw();
   if (DEMO) return;
-  if (!KEY) { status('View only (no teacher key): phones do not change.'); return; }
+  if (!KEY) { waitingStatus(); return; }
+  status('Sending to phones…');
   try {
     const st = await pollGet({ action: 'open', key: KEY, round: id });
-    if (st.error) status('Wrong teacher key. 老師密碼錯誤。'); else { session = st.session; status('Phones now show this question.'); }
-  } catch (e) { status('No connection.'); }
+    if (st.error) status('Wrong teacher key. 老師密碼錯誤。', true);
+    else { session = st.session; live = id; drawNav(); draw(); status('● Phones now show this round.'); }
+  } catch (e) { status('No connection. Click the round again.', true); }
 }
 
 function pctRows(q, now, before) {
@@ -107,7 +124,8 @@ function draw() {
   const r = ROUNDS.find(x => x.id === shown);
   const cnt = data.counts[r.id] || {}, prev = r.compare ? (data.counts[r.compare] || {}) : null;
   const many = r.qs.length > 1;
-  $('#main').innerHTML = `<div class="label">Live class data · round ${ROUNDS.indexOf(r) + 1} of ${ROUNDS.length}</div>
+  $('#main').innerHTML = `<div class="label">Live class data · round ${ROUNDS.indexOf(r) + 1} of ${ROUNDS.length}${
+      DEMO ? '' : r.id === live ? ' · <span style="color:var(--maroon)">● on phones now</span>' : ' · not on phones'}</div>
     <h1>${r.title}</h1><div class="zh">${r.zh}</div>
     ${prev ? `<div class="legend">Now <i style="background:var(--maroon)"></i> Before <i style="background:var(--before)"></i></div>` : ''}
     <div class="qs ${r.qs.length === 2 || r.qs.length === 4 ? 'two' : ''}">${r.qs.map(q => `<div>
@@ -145,7 +163,12 @@ if (DEMO) { data = demoData(); draw(); status('Demo: made-up numbers.'); }
 else if (!POLL_API) { draw(); status('Not set up yet: no Apps Script URL in config.js.'); }
 else {
   draw();
-  pollGet({ action: 'state' }).then(st => { session = st.session; if (st.round) { shown = st.round; drawNav(); } refresh(); }).catch(() => status('No connection.'));
+  waitingStatus();
+  pollGet({ action: 'state' }).then(st => {
+    session = st.session; live = st.round || '';
+    if (live) { shown = live; status('● Phones now show this round.'); } else waitingStatus();
+    drawNav(); draw(); refresh();
+  }).catch(() => status('No connection.', true));
   setInterval(refresh, 3000);
 }
 </script>
